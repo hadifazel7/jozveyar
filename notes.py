@@ -30,6 +30,57 @@ STYLE = {
     "concise": "جزوه باید خلاصه و فشرده باشد و فقط نکات اصلی، تعریف‌ها و فرمول‌ها را شامل شود.",
 }
 
+EDIT_SYSTEM = """تو ویراستار حرفه‌ای زبان فارسی هستی. متنی که می‌گیری رونویسی خودکار (تبدیل گفتار به نوشتار) یک کلاس درس دانشگاهی است و پر از اشتباه تشخیص گفتار است: کلمات اشتباه یا شبیه‌به‌هم، جمله‌های ناقص یا بی‌معنی، املای نادرست، اصطلاحات تخصصی خراب‌شده و علائم نگارشی ناقص.
+
+وظیفه: ویرایش متن، با رعایت این قوانین:
+- کلمه‌ها و جمله‌های اشتباه را با توجه به بافت و موضوع درس به صورت درست و معنادار اصلاح کن.
+- املا، نیم‌فاصله، علائم نگارشی و پاراگراف‌بندی را درست کن.
+- تکرارهای بی‌معنی، لکنت و صداهای مکث (مثل «اِ»، «آ»، «خب خب») را حذف کن.
+- معنا، محتوا و ترتیب مطالب را عیناً حفظ کن. خلاصه نکن، حذف مطلب درسی نکن و چیزی از خودت اضافه نکن.
+- لحن گفتاری استاد را نگه دار، فقط جمله‌ها را روان و خوانا کن.
+- اگر درباره‌ی یک کلمه یا جمله مطمئن نیستی، بهترین حدس را بنویس و بعد از آن (؟) بگذار.
+- خروجی فقط خود متن ویرایش‌شده باشد: بدون مقدمه، بدون توضیح، بدون عنوان و بدون Markdown. پاراگراف‌ها را با یک خط خالی جدا کن."""
+
+
+def edit_text(text, cfg, progress, log, cancel, keywords=""):
+    """ویراستاری هوشمند؛ خروجی: متن اصلاح‌شده (پاراگراف‌ها با خط خالی) یا None در صورت لغو."""
+    if cfg.get("provider") == "anthropic" and not (cfg.get("api_key") or "").strip():
+        raise RuntimeError("کلید API وارد نشده است.")
+    sys_prompt = EDIT_SYSTEM
+    course = (cfg.get("course") or "").strip()
+    if course:
+        sys_prompt += f"\nموضوع درس: {course}"
+    if (keywords or "").strip():
+        sys_prompt += f"\nاصطلاحات و اسامی مهم این درس (املای درست): {keywords.strip()}"
+
+    parts = _chunks(text, 1500)
+    out = []
+    for i, part in enumerate(parts, 1):
+        if cancel.is_set():
+            return None
+        log(f"ویراستاری: بخش {i} از {len(parts)} ...")
+        ctx = ""
+        if out:
+            ctx = ("(پایان بخش قبلی، فقط برای پیوستگی؛ دوباره ننویس:\n"
+                   + out[-1][-300:] + ")\n\n")
+        res = _ask(cfg, sys_prompt, f"{ctx}متن بخش {i} از {len(parts)}:\n\n{part}").strip()
+        res = res.replace("```", "").strip()
+        # محافظ: اگر مدل به جای ویرایش، متن را خلاصه کرد، همان بخش اصلی را نگه دار
+        if len(res.split()) < 0.6 * len(part.split()):
+            log(f"⚠ بخش {i} بیش از حد کوتاه شد؛ متن اصلی همین بخش نگه داشته شد.")
+            res = part
+        out.append(res)
+        progress(i / len(parts))
+    return "\n\n".join(out)
+
+
+def save_edited(text, base):
+    import engine
+    Path(f"{base}.edited.txt").write_text(text, encoding="utf-8")
+    engine.write_docx(text, f"{base}.edited.docx")
+    return f"{base}.edited.docx"
+
+
 
 def _post(url, headers, payload, timeout=600):
     data = json.dumps(payload).encode("utf-8")

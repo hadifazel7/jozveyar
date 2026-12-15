@@ -93,6 +93,49 @@ def normalize_fa(t):
     return re.sub(r"[ \t]+", " ", t).strip()
 
 
+def write_docx(text, path, font="Tahoma", size_pt=13):
+    """ساخت فایل Word راست‌چین (RTL) از متن، بدون نیاز به کتابخانه‌ی اضافه.
+    پاراگراف‌ها با یک خط خالی از هم جدا می‌شوند."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    sz = int(size_pt * 2)
+    bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+    paras = [bad.sub("", " ".join(p.split())) for p in text.split("\n\n")]
+    paras = [p for p in paras if p]
+
+    def para(p):
+        return (
+            '<w:p><w:pPr><w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr>'
+            f'<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>'
+            f'<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:rtl/><w:lang w:bidi="fa-IR"/></w:rPr>'
+            f'<w:t xml:space="preserve">{escape(p)}</w:t></w:r></w:p>')
+
+    doc = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        + "".join(para(p) for p in paras) +
+        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        '<w:bidi/></w:sectPr></w:body></w:document>')
+    ctypes = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/></Relationships>')
+    with zipfile.ZipFile(str(path), "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ctypes)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", doc)
+
+
 class Transcriber:
     def __init__(self, log):
         self.log = log
@@ -221,5 +264,6 @@ def transcribe_file(tr, path, s, progress, log, cancel):
     Path(f"{base}.srt").write_text(
         "\n".join(f"{i}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n"
                   for i, (a, b, t) in enumerate(cleaned, 1)), encoding="utf-8")
-    log(f"✔ متن ذخیره شد: {base}.txt")
-    return {"base": str(base), "txt": f"{base}.txt", "text": text}
+    write_docx(text, f"{base}.docx")
+    log(f"✔ متن ذخیره شد: {base}.txt و {base}.docx")
+    return {"base": str(base), "txt": f"{base}.txt", "docx": f"{base}.docx", "text": text}

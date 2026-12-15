@@ -65,9 +65,11 @@
   </div>
 
   <div class="card">
-    <div class="row"><label style="color:inherit"><input type="checkbox" id="mknotes"> بعد از تبدیل به متن، با هوش مصنوعی به جزوه تبدیل شود</label></div>
+    <div class="row"><label style="color:inherit"><input type="checkbox" id="mkedit"> ویراستاری هوشمند: اصلاح کلمه‌ها و جمله‌های اشتباه + فایل Word راست‌چین (پیشنهاد می‌شود)</label></div>
+    <div class="row"><label style="color:inherit"><input type="checkbox" id="mknotes"> ساخت جزوه‌ی مرتب (عنوان‌بندی، تعریف‌ها، نکات امتحان)</label></div>
+    <div id="aiHint" class="hint">فایل Word راست‌چین از متن خام همیشه ساخته می‌شود؛ گزینه‌های بالا به هوش مصنوعی نیاز دارند.</div>
     <div id="notesBox" class="hide">
-      <div class="hint" style="margin-bottom:8px">توجه: برای ساخت جزوه، متن کلاس به سرویس هوش مصنوعیِ انتخابی ارسال می‌شود (مگر مدل محلی انتخاب کنید).</div>
+      <div class="hint" style="margin-bottom:8px">توجه: برای ساخت جزوه، متن کلاس برای ویراستاری/جزوه به سرویس هوش مصنوعیِ انتخابی ارسال می‌شود (مگر مدل محلی انتخاب کنید).</div>
       <div class="row"><label>سرویس</label>
         <select id="provider"><option value="anthropic">Claude (Anthropic)</option><option value="openai">سازگار با OpenAI / مدل محلی (Ollama)</option></select>
       </div>
@@ -103,7 +105,7 @@ function renderFiles(){
 }
 
 function toggles(){
-  $('notesBox').classList.toggle('hide', !$('mknotes').checked);
+  $('notesBox').classList.toggle('hide', !($('mknotes').checked || $('mkedit').checked));
   $('baseRow').classList.toggle('hide', $('provider').value !== 'openai');
 }
 
@@ -111,7 +113,7 @@ function settings(){
   return {
     files, model: $('model').value, language: $('language').value,
     keywords: $('keywords').value, limit_minutes: parseFloat($('limit').value) || 0,
-    make_notes: $('mknotes').checked,
+    make_notes: $('mknotes').checked, make_edit: $('mkedit').checked,
     notes: { provider: $('provider').value, api_key: $('apikey').value, model: $('nmodel').value,
              base_url: $('baseurl').value, course: $('course').value, style: $('style').value }
   };
@@ -127,7 +129,7 @@ async function init(){
   if (c.model) $('model').value = c.model;
   if (c.language) $('language').value = c.language;
   $('keywords').value = c.keywords || '';
-  $('mknotes').checked = !!c.make_notes;
+  $('mknotes').checked = !!c.make_notes; $('mkedit').checked = !!c.make_edit;
   if (n.provider) $('provider').value = n.provider;
   $('apikey').value = n.api_key || ''; $('nmodel').value = n.model || '';
   $('baseurl').value = n.base_url || ''; $('course').value = n.course || '';
@@ -155,12 +157,12 @@ async function checkUpdate(){
 }
 
 $('pick').onclick = async () => { const r = await pywebview.api.pick_files(); if (r.length){ files = r; renderFiles(); } };
-$('mknotes').onchange = toggles; $('provider').onchange = toggles;
+$('mknotes').onchange = toggles; $('mkedit').onchange = toggles; $('provider').onchange = toggles;
 
 $('start').onclick = async () => {
   if (!files.length){ alert('اول فایل‌ها را انتخاب کنید.'); return; }
-  if ($('mknotes').checked && $('provider').value === 'anthropic' && !$('apikey').value.trim()){
-    alert('برای ساخت جزوه، کلید API را وارد کنید یا تیک ساخت جزوه را بردارید.'); return; }
+  if (($('mknotes').checked || $('mkedit').checked) && $('provider').value === 'anthropic' && !$('apikey').value.trim()){
+    alert('برای ویراستاری/ساخت جزوه، کلید API را وارد کنید یا تیک‌ها را بردارید.'); return; }
   $('log').textContent = ''; $('results').innerHTML = ''; since = 0;
   if (await pywebview.api.start(settings())){
     $('start').disabled = true; $('stop').classList.remove('hide');

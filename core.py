@@ -59,28 +59,48 @@ def worker(s):
     try:
         save_cfg(s)
         files = s["files"]
+        want_edit = bool(s.get("make_edit"))
         want_notes = bool(s.get("make_notes"))
-        t_share = 0.7 if want_notes else 1.0
+        n_ai = int(want_edit) + int(want_notes)
+        t_share = 1.0 if n_ai == 0 else 0.5
+        ai_share = 0.5 / n_ai if n_ai else 0.0
+        ai_cfg = s.get("notes", {})
+
+        def setp(base, share):
+            return lambda x: setattr(job, "progress", base + share * x)
+
         for i, f in enumerate(files):
             if job.cancel.is_set():
                 break
             p = Path(f)
             job.current = f"({i + 1}/{len(files)}) {p.name}"
             job.progress = 0.0
-            res = engine.transcribe_file(
-                tr, p, s, lambda x: setattr(job, "progress", x * t_share), log, job.cancel)
+            res = engine.transcribe_file(tr, p, s, setp(0.0, t_share), log, job.cancel)
             if res is None:
                 break
-            entry = {"name": p.name, "folder": str(p.parent), "files": [res["txt"]]}
-            if want_notes:
+            entry = {"name": p.name, "folder": str(p.parent), "files": [res["docx"], res["txt"]]}
+            text = res["text"]
+            pos = t_share
+
+            if want_edit:
                 try:
-                    md = notes.make_notes(
-                        res["text"], s.get("notes", {}),
-                        lambda x: setattr(job, "progress", 0.7 + 0.3 * x), log, job.cancel)
+                    edited = notes.edit_text(text, ai_cfg, setp(pos, ai_share), log,
+                                             job.cancel, s.get("keywords", ""))
+                    if edited:
+                        entry["files"].insert(0, notes.save_edited(edited, res["base"]))
+                        text = edited  # جزوه از متن ویراستاری‌شده ساخته شود
+                        log("✔ ویراستاری انجام شد.")
+                except Exception as e:  # متن خام ذخیره شده؛ خطا نباید کل کار را متوقف کند
+                    log(f"✘ ویراستاری ناموفق بود: {e}")
+                pos += ai_share
+
+            if want_notes and not job.cancel.is_set():
+                try:
+                    md = notes.make_notes(text, ai_cfg, setp(pos, ai_share), log, job.cancel)
                     if md:
                         entry["files"].append(notes.save(md, res["base"], p.stem))
                         log("✔ جزوه ساخته شد.")
-                except Exception as e:  # متن ذخیره شده؛ خطای جزوه نباید کل کار را متوقف کند
+                except Exception as e:
                     log(f"✘ ساخت جزوه ناموفق بود: {e}")
             job.results.append(entry)
         job.progress = 1.0 if not job.cancel.is_set() else job.progress
