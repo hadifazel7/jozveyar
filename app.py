@@ -102,7 +102,7 @@ class Api:
     def pick_files(self):
         w = webview.windows[0]
         dlg = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
-        types = (f"Audio/Video ({';'.join('*.' + e for e in MEDIA_EXT)})", "All files (*.*)")
+        types = (f"Media files ({';'.join('*.' + e for e in MEDIA_EXT)})", "All files (*.*)")
         res = w.create_file_dialog(dlg, allow_multiple=True, file_types=types)
         return list(res) if res else []
 
