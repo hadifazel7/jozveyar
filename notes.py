@@ -53,7 +53,7 @@ def edit_text(text, cfg, progress, log, cancel, keywords=""):
     if (keywords or "").strip():
         sys_prompt += f"\nاصطلاحات و اسامی مهم این درس (املای درست): {keywords.strip()}"
 
-    parts = _chunks(text, 1500)
+    parts = _chunks(text, 800)
     out = []
     for i, part in enumerate(parts, 1):
         if cancel.is_set():
@@ -119,7 +119,7 @@ def _post(url, headers, payload, timeout=600, retries=6, log=None):
 
 
 # مدل جایگزین برای وقتی مدل اصلی شلوغ است (فقط برای Gemini)
-GEMINI_FALLBACKS = ["gemini-flash-lite-latest"]
+GEMINI_FALLBACKS = ["gemini-flash-lite-latest", "gemini-flash-latest"]
 
 
 def _ask(cfg, system, user, log=None):
@@ -143,6 +143,7 @@ def _ask(cfg, system, user, log=None):
         models += [m for m in GEMINI_FALLBACKS if m != model]
 
     last_err = None
+    transient = None
     for idx, m in enumerate(models):
         last_model = idx == len(models) - 1
         try:
@@ -154,9 +155,16 @@ def _ask(cfg, system, user, log=None):
             return res["choices"][0]["message"]["content"]
         except TransientError as e:
             last_err = e
+            transient = transient or e
             if not last_model and log:
                 log(f"مدل «{m}» در دسترس نبود؛ تلاش با مدل «{models[idx + 1]}» ...")
-    raise last_err
+        except RuntimeError as e:
+            # مدل اصلی خطای دائمی داد (مثلاً کلید یا نام مدل اشتباه) → همان‌جا متوقف شو؛
+            # اگر مدل جایگزین نام نامعتبر داشت، فقط از آن رد شو.
+            if idx == 0:
+                raise
+            last_err = e
+    raise transient or last_err
 
 
 def _chunks(text, max_words=4500):
