@@ -103,12 +103,20 @@ def write_docx(text, path, font="Tahoma", size_pt=13):
     paras = [bad.sub("", " ".join(p.split())) for p in text.split("\n\n")]
     paras = [p for p in paras if p]
 
-    def para(p):
+    mark = re.compile(r"(\(\s*؟[^()]*\))")  # علامت «(؟ 00:12:34)» که باید قرمز شود
+
+    def run(t, red=False):
+        extra = '<w:b/><w:bCs/><w:color w:val="FF0000"/>' if red else ""
         return (
-            '<w:p><w:pPr><w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr>'
-            f'<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>'
+            f'<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>{extra}'
             f'<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:rtl/><w:lang w:bidi="fa-IR"/></w:rPr>'
-            f'<w:t xml:space="preserve">{escape(p)}</w:t></w:r></w:p>')
+            f'<w:t xml:space="preserve">{escape(t)}</w:t></w:r>')
+
+    def para(p):
+        runs = "".join(run(t, red=bool(mark.fullmatch(t)))
+                       for t in mark.split(p) if t)
+        return ('<w:p><w:pPr><w:bidi/><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr>'
+                + runs + '</w:p>')
 
     doc = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -246,15 +254,18 @@ def transcribe_file(tr, path, s, progress, log, cancel):
         cleaned.append((sg.start, sg.end, txt))
         prev = txt
 
-    paragraphs, cur, last_end = [], [], 0.0
-    for st, en, txt in cleaned:
+    paragraphs, para_idx, cur, cur_idx, last_end = [], [], [], [], 0.0
+    for k, (st, en, txt) in enumerate(cleaned):
         if cur and (st - last_end > 2.0 or sum(map(len, cur)) > 650):
             paragraphs.append(" ".join(cur))
-            cur = []
+            para_idx.append(cur_idx)
+            cur, cur_idx = [], []
         cur.append(txt)
+        cur_idx.append(k)
         last_end = en
     if cur:
         paragraphs.append(" ".join(cur))
+        para_idx.append(cur_idx)
 
     base = path.with_suffix("")
     text = "\n\n".join(paragraphs)
@@ -266,4 +277,5 @@ def transcribe_file(tr, path, s, progress, log, cancel):
                   for i, (a, b, t) in enumerate(cleaned, 1)), encoding="utf-8")
     write_docx(text, f"{base}.docx")
     log(f"✔ متن ذخیره شد: {base}.txt و {base}.docx")
-    return {"base": str(base), "txt": f"{base}.txt", "docx": f"{base}.docx", "text": text}
+    return {"base": str(base), "txt": f"{base}.txt", "docx": f"{base}.docx", "text": text,
+            "segs": cleaned, "para_idx": para_idx}

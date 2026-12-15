@@ -85,10 +85,11 @@ def worker(s):
             if want_edit:
                 try:
                     edited = notes.edit_text(text, ai_cfg, setp(pos, ai_share), log,
-                                             job.cancel, s.get("keywords", ""))
+                                             job.cancel, s.get("keywords", ""),
+                                             segs=res.get("segs"), para_idx=res.get("para_idx"))
                     if edited:
                         entry["files"].insert(0, notes.save_edited(edited, res["base"]))
-                        text = edited  # جزوه از متن ویراستاری‌شده ساخته شود
+                        text = notes.strip_times(edited)  # جزوه از متن ویراستاری‌شده ساخته شود
                         log("✔ ویراستاری انجام شد.")
                 except Exception as e:  # متن خام ذخیره شده؛ خطا نباید کل کار را متوقف کند
                     log(f"✘ ویراستاری ناموفق بود: {e}")
