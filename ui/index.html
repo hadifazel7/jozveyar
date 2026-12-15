@@ -35,6 +35,7 @@
 <body>
 <div class="wrap">
   <h1>جزوه‌یار</h1>
+  <div id="upd" class="card hide" style="border-color:var(--brand)"><span id="updMsg"></span> <button id="updBtn" style="margin-right:10px">به‌روزرسانی</button></div>
   <div class="sub">تبدیل آفلاین صوت و ویدیوی کلاس به متن فارسی، با استفاده از کارت گرافیک انویدیا</div>
 
   <div class="card">
@@ -132,6 +133,25 @@ async function init(){
   $('baseurl').value = n.base_url || ''; $('course').value = n.course || '';
   if (n.style) $('style').value = n.style;
   toggles();
+  checkUpdate();
+}
+
+async function checkUpdate(){
+  try{
+    const v = await pywebview.api.get_version();
+    document.querySelector('h1').textContent = 'جزوه‌یار ' + v;
+    const u = await pywebview.api.check_update();
+    if (u.available){
+      $('upd').classList.remove('hide');
+      $('updMsg').textContent = 'نسخه‌ی جدید (' + u.remote + ') موجود است.';
+      $('updBtn').onclick = async () => {
+        $('updBtn').disabled = true; $('updMsg').textContent = 'در حال دانلود…';
+        const r = await pywebview.api.apply_update();
+        if (r.ok){ $('updBtn').classList.add('hide'); $('updMsg').textContent = 'به‌روزرسانی انجام شد. برنامه را ببندید و دوباره باز کنید.'; }
+        else { $('updBtn').disabled = false; $('updMsg').textContent = 'خطا در به‌روزرسانی: ' + r.error; }
+      };
+    }
+  }catch(e){}
 }
 
 $('pick').onclick = async () => { const r = await pywebview.api.pick_files(); if (r.length){ files = r; renderFiles(); } };

@@ -24,7 +24,7 @@ except Exception as e:
     print("nvidia libs not found:", e)
 
 a = Analysis(["app.py"], pathex=["."], binaries=binaries, datas=datas,
-             hiddenimports=hidden + ["engine", "notes"], excludes=["tkinter"])
+             hiddenimports=hidden + ["engine", "notes", "core", "updater"], excludes=["tkinter"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Jozveyar", console=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="Jozveyar")
