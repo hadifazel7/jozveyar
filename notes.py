@@ -63,7 +63,13 @@ def edit_text(text, cfg, progress, log, cancel, keywords=""):
         if out:
             ctx = ("(پایان بخش قبلی، فقط برای پیوستگی؛ دوباره ننویس:\n"
                    + out[-1][-300:] + ")\n\n")
-        res = _ask(cfg, sys_prompt, f"{ctx}متن بخش {i} از {len(parts)}:\n\n{part}").strip()
+        try:
+            res = _ask(cfg, sys_prompt, f"{ctx}متن بخش {i} از {len(parts)}:\n\n{part}", log).strip()
+        except TransientError as e:
+            log(f"⚠ بخش {i} به‌دلیل مشکل سرویس ویرایش نشد و متن اصلی آن نگه داشته شد ({e}).")
+            out.append(part)
+            progress(i / len(parts))
+            continue
         res = res.replace("```", "").strip()
         # محافظ: اگر مدل به جای ویرایش، متن را خلاصه کرد، همان بخش اصلی را نگه دار
         if len(res.split()) < 0.6 * len(part.split()):
@@ -82,10 +88,14 @@ def save_edited(text, base):
 
 
 
-def _post(url, headers, payload, timeout=600):
+class TransientError(RuntimeError):
+    """خطای موقتی سرویس (شلوغی، محدودیت سرعت، قطع اینترنت) که بعد از چند تلاش هم برطرف نشد."""
+
+
+def _post(url, headers, payload, timeout=600, retries=6, log=None):
     data = json.dumps(payload).encode("utf-8")
     last = None
-    for attempt in range(4):
+    for attempt in range(retries):
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -93,17 +103,26 @@ def _post(url, headers, payload, timeout=600):
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")[:400]
             last = f"HTTP {e.code}: {body}"
-            if e.code in (429, 500, 502, 503, 529):
-                time.sleep(3 * 2 ** attempt)
+            if e.code in (429, 500, 502, 503, 504, 529):
+                if attempt < retries - 1:
+                    wait = min(5 * 2 ** attempt, 60)  # ۵، ۱۰، ۲۰، ۴۰، ۶۰ ثانیه
+                    if log:
+                        log(f"سرویس شلوغ است (HTTP {e.code})؛ تلاش مجدد تا {wait} ثانیه دیگر ...")
+                    time.sleep(wait)
                 continue
-            raise RuntimeError(last)
-        except urllib.error.URLError as e:
+            raise RuntimeError(last)  # خطای دائمی (کلید اشتباه، نام مدل اشتباه، ...)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
             last = str(e)
-            time.sleep(3 * 2 ** attempt)
-    raise RuntimeError(f"ارتباط با سرویس هوش مصنوعی ناموفق بود: {last}")
+            if attempt < retries - 1:
+                time.sleep(min(5 * 2 ** attempt, 60))
+    raise TransientError(f"ارتباط با سرویس هوش مصنوعی ناموفق بود: {last}")
 
 
-def _ask(cfg, system, user):
+# مدل جایگزین برای وقتی مدل اصلی شلوغ است (فقط برای Gemini)
+GEMINI_FALLBACKS = ["gemini-flash-lite-latest"]
+
+
+def _ask(cfg, system, user, log=None):
     prov = cfg.get("provider", "anthropic")
     model = (cfg.get("model") or "").strip()
     key = (cfg.get("api_key") or "").strip()
@@ -112,17 +131,32 @@ def _ask(cfg, system, user):
             "https://api.anthropic.com/v1/messages",
             {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
             {"model": model or "claude-sonnet-5-5", "max_tokens": 8000, "system": system,
-             "messages": [{"role": "user", "content": user}]})
+             "messages": [{"role": "user", "content": user}]}, log=log)
         return "".join(b.get("text", "") for b in res.get("content", []))
     base = (cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
     headers = {"content-type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    res = _post(f"{base}/chat/completions", headers,
-                {"model": model, "temperature": 0.2,
-                 "messages": [{"role": "system", "content": system},
-                              {"role": "user", "content": user}]})
-    return res["choices"][0]["message"]["content"]
+
+    models = [model]
+    if "generativelanguage.googleapis.com" in base:
+        models += [m for m in GEMINI_FALLBACKS if m != model]
+
+    last_err = None
+    for idx, m in enumerate(models):
+        last_model = idx == len(models) - 1
+        try:
+            res = _post(f"{base}/chat/completions", headers,
+                        {"model": m, "temperature": 0.2,
+                         "messages": [{"role": "system", "content": system},
+                                      {"role": "user", "content": user}]},
+                        retries=6 if last_model else 3, log=log)
+            return res["choices"][0]["message"]["content"]
+        except TransientError as e:
+            last_err = e
+            if not last_model and log:
+                log(f"مدل «{m}» در دسترس نبود؛ تلاش با مدل «{models[idx + 1]}» ...")
+    raise last_err
 
 
 def _chunks(text, max_words=4500):
@@ -159,7 +193,7 @@ def make_notes(text, cfg, progress, log, cancel):
             tail = "\n".join(l for l in notes[-1].splitlines() if l.startswith("#"))[-400:]
             ctx = f"(عنوان‌های بخش قبلی برای ادامه‌ی منطقی:\n{tail})\n\n"
         notes.append(_ask(cfg, sys_prompt,
-                          f"{ctx}بخش {i} از {len(parts)} رونویسی کلاس:\n\n{part}").strip())
+                          f"{ctx}بخش {i} از {len(parts)} رونویسی کلاس:\n\n{part}", log).strip())
         progress(i / (len(parts) + 1))
 
     body = "\n\n".join(notes)
