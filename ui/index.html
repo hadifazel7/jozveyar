@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>جزوه‌یار</title>
+<style>
+  :root{--bg:#f6f7fb;--card:#fff;--ink:#1f2937;--mute:#6b7280;--brand:#4f46e5;--line:#e5e7eb;--ok:#059669;--err:#dc2626}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b22;--ink:#e5e7eb;--mute:#9ca3af;--line:#2a2f3a}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma,"Segoe UI",sans-serif;font-size:14px;line-height:1.8}
+  .wrap{max-width:860px;margin:0 auto;padding:20px}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:var(--mute);margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+  .row>label{min-width:90px;color:var(--mute)}
+  select,input,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  select,input[type=text],input[type=password],input[type=number]{min-width:240px}
+  textarea{width:100%;min-height:56px}
+  button{font:inherit;border:0;border-radius:10px;padding:9px 18px;cursor:pointer;background:var(--brand);color:#fff}
+  button.ghost{background:transparent;color:var(--brand);border:1px solid var(--brand)}
+  button.danger{background:var(--err)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .files{margin-top:8px;color:var(--mute);font-size:13px;max-height:90px;overflow:auto}
+  .gpu{font-size:13px;padding:6px 10px;border-radius:8px;display:inline-block}
+  .gpu.ok{background:#05966922;color:var(--ok)} .gpu.no{background:#dc262622;color:var(--err)}
+  .bar{height:12px;background:var(--line);border-radius:99px;overflow:hidden}
+  .bar>div{height:100%;width:0;background:var(--brand);transition:width .4s}
+  #log{height:200px;overflow:auto;background:#0b0d12;color:#cbd5e1;border-radius:10px;padding:10px;font-size:12px;direction:rtl;white-space:pre-wrap;font-family:Consolas,Tahoma,monospace}
+  .hide{display:none}
+  .hint{color:var(--mute);font-size:12px}
+  .res a{color:var(--brand);cursor:pointer;margin-left:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>جزوه‌یار</h1>
+  <div class="sub">تبدیل آفلاین صوت و ویدیوی کلاس به متن فارسی، با استفاده از کارت گرافیک انویدیا</div>
+
+  <div class="card">
+    <div class="row"><span id="gpu" class="gpu no">در حال بررسی کارت گرافیک…</span></div>
+    <div class="row">
+      <button id="pick" class="ghost">انتخاب فایل‌های صوتی/ویدیویی…</button>
+      <span id="count" class="hint">فایلی انتخاب نشده</span>
+    </div>
+    <div id="files" class="files"></div>
+  </div>
+
+  <div class="card">
+    <div class="row"><label>مدل</label><select id="model"></select></div>
+    <div class="row"><label>زبان</label>
+      <select id="language"><option value="fa">فارسی</option><option value="en">انگلیسی</option><option value="auto">تشخیص خودکار</option></select>
+    </div>
+    <div class="row" style="align-items:flex-start"><label>کلمات کلیدی درس</label>
+      <div style="flex:1;min-width:260px">
+        <textarea id="keywords" placeholder="اصطلاحات تخصصی و اسامی که در کلاس زیاد می‌آید، با ویرگول جدا کنید؛ مثلاً: مشتق جزئی، ماتریس هسین، گرادیان"></textarea>
+        <div class="hint">این کار دقت تشخیص اصطلاحات تخصصی را بالا می‌برد.</div>
+      </div>
+    </div>
+    <div class="row"><label>حالت تست</label>
+      <input id="limit" type="number" min="0" step="1" value="0" style="min-width:90px">
+      <span class="hint">فقط N دقیقه‌ی اول (۰ = کل فایل). برای مقایسه‌ی مدل‌ها با ۵ دقیقه شروع کنید.</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row"><label style="color:inherit"><input type="checkbox" id="mknotes"> بعد از تبدیل به متن، با هوش مصنوعی به جزوه تبدیل شود</label></div>
+    <div id="notesBox" class="hide">
+      <div class="hint" style="margin-bottom:8px">توجه: برای ساخت جزوه، متن کلاس به سرویس هوش مصنوعیِ انتخابی ارسال می‌شود (مگر مدل محلی انتخاب کنید).</div>
+      <div class="row"><label>سرویس</label>
+        <select id="provider"><option value="anthropic">Claude (Anthropic)</option><option value="openai">سازگار با OpenAI / مدل محلی (Ollama)</option></select>
+      </div>
+      <div class="row"><label>کلید API</label><input id="apikey" type="password" placeholder="کلید API"></div>
+      <div class="row"><label>نام مدل</label><input id="nmodel" type="text" placeholder="پیش‌فرض: claude-sonnet-5-5"></div>
+      <div class="row hide" id="baseRow"><label>آدرس API</label><input id="baseurl" type="text" placeholder="https://api.openai.com/v1  یا  http://localhost:11434/v1"></div>
+      <div class="row"><label>نام درس</label><input id="course" type="text" placeholder="اختیاری؛ مثلاً: ریاضی عمومی ۲"></div>
+      <div class="row"><label>سبک جزوه</label>
+        <select id="style"><option value="detailed">مفصل</option><option value="concise">خلاصه</option></select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="start">شروع تبدیل</button>
+      <button id="stop" class="danger hide">لغو</button>
+      <span id="current" class="hint"></span>
+    </div>
+    <div class="bar"><div id="prog"></div></div>
+    <div id="log" style="margin-top:10px"></div>
+    <div id="results" class="res" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let files = [], since = 0, timer = null;
+
+function renderFiles(){
+  $('count').textContent = files.length ? files.length + ' فایل انتخاب شد' : 'فایلی انتخاب نشده';
+  $('files').innerHTML = files.map(f => '<div>• ' + f.split(/[\\/]/).pop() + '</div>').join('');
+}
+
+function toggles(){
+  $('notesBox').classList.toggle('hide', !$('mknotes').checked);
+  $('baseRow').classList.toggle('hide', $('provider').value !== 'openai');
+}
+
+function settings(){
+  return {
+    files, model: $('model').value, language: $('language').value,
+    keywords: $('keywords').value, limit_minutes: parseFloat($('limit').value) || 0,
+    make_notes: $('mknotes').checked,
+    notes: { provider: $('provider').value, api_key: $('apikey').value, model: $('nmodel').value,
+             base_url: $('baseurl').value, course: $('course').value, style: $('style').value }
+  };
+}
+
+async function init(){
+  const info = await pywebview.api.get_info();
+  const g = $('gpu');
+  if (info.gpu){ g.className = 'gpu ok'; g.textContent = 'کارت گرافیک: ' + info.gpu.name + ' (' + Math.round(info.gpu.vram_mb/1024) + ' GB)'; }
+  else { g.className = 'gpu no'; g.textContent = 'کارت گرافیک انویدیا پیدا نشد؛ پردازش روی CPU و کند خواهد بود.'; }
+  $('model').innerHTML = info.models.map(m => '<option value="' + m.key + '">' + m.label + '</option>').join('');
+  const c = info.config || {}, n = c.notes || {};
+  if (c.model) $('model').value = c.model;
+  if (c.language) $('language').value = c.language;
+  $('keywords').value = c.keywords || '';
+  $('mknotes').checked = !!c.make_notes;
+  if (n.provider) $('provider').value = n.provider;
+  $('apikey').value = n.api_key || ''; $('nmodel').value = n.model || '';
+  $('baseurl').value = n.base_url || ''; $('course').value = n.course || '';
+  if (n.style) $('style').value = n.style;
+  toggles();
+}
+
+$('pick').onclick = async () => { const r = await pywebview.api.pick_files(); if (r.length){ files = r; renderFiles(); } };
+$('mknotes').onchange = toggles; $('provider').onchange = toggles;
+
+$('start').onclick = async () => {
+  if (!files.length){ alert('اول فایل‌ها را انتخاب کنید.'); return; }
+  if ($('mknotes').checked && $('provider').value === 'anthropic' && !$('apikey').value.trim()){
+    alert('برای ساخت جزوه، کلید API را وارد کنید یا تیک ساخت جزوه را بردارید.'); return; }
+  $('log').textContent = ''; $('results').innerHTML = ''; since = 0;
+  if (await pywebview.api.start(settings())){
+    $('start').disabled = true; $('stop').classList.remove('hide');
+    timer = setInterval(poll, 700);
+  }
+};
+$('stop').onclick = () => pywebview.api.stop();
+
+async function poll(){
+  const s = await pywebview.api.poll(since);
+  since = s.next;
+  if (s.logs.length){ const l = $('log'); l.textContent += s.logs.join('\n') + '\n'; l.scrollTop = l.scrollHeight; }
+  $('prog').style.width = Math.round(s.progress * 100) + '%';
+  $('current').textContent = s.current;
+  $('results').innerHTML = s.results.map(r =>
+    '<div>✔ ' + r.name + ' &nbsp; ' +
+    r.files.map(f => '<a data-f="' + encodeURIComponent(f) + '">' + f.split('.').slice(-2).join('.') + '</a>').join('') +
+    '<a data-d="' + encodeURIComponent(r.folder) + '">باز کردن پوشه</a></div>').join('');
+  if (s.done){
+    clearInterval(timer); $('start').disabled = false; $('stop').classList.add('hide');
+    if (s.error) alert('خطا: ' + s.error);
+  }
+}
+
+document.addEventListener('click', e => {
+  const a = e.target.closest('a'); if (!a) return;
+  if (a.dataset.f) pywebview.api.open_file(decodeURIComponent(a.dataset.f));
+  if (a.dataset.d) pywebview.api.open_folder(decodeURIComponent(a.dataset.d));
+});
+
+window.addEventListener('pywebviewready', init);
+</script>
+</body>
+</html>
