@@ -1,6 +1,8 @@
 """جزوه‌یار — برنامه‌ی دسکتاپ تبدیل صوت/ویدیوی کلاس به متن و جزوه (آفلاین، با GPU انویدیا)."""
+import base64
 import json
 import os
+import re
 import sys
 import threading
 import traceback
@@ -13,6 +15,21 @@ import notes
 import updater
 
 CFG_PATH = engine.APP_DIR / "config.json"
+FONT_DIR = engine.APP_DIR / "fonts"
+FONT_TYPES = {".woff2": ("font/woff2", "woff2"), ".woff": ("font/woff", "woff"),
+              ".ttf": ("font/ttf", "truetype"), ".otf": ("font/otf", "opentype")}
+
+
+def _font_weight(name):
+    n = name.lower()
+    for pat, w in (("extrabold|ultrabold|800", 800), ("black|heavy|900", 900), ("semibold|demibold|600", 600),
+                   ("bold|700", 700), ("medium|500", 500), ("extralight|ultralight|200", 200),
+                   ("thin|100", 100), ("light|300", 300)):
+        if re.search(pat, n):
+            return w
+    return 400
+
+
 MEDIA_EXT = ["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac", "wma",
              "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v"]
 
@@ -157,6 +174,41 @@ class Api:
 
     def open_file(self, path):
         self.open_folder(path)
+
+    def set_theme(self, mode):
+        if mode in ("light", "dark", "auto"):
+            cfg = load_cfg()
+            cfg["theme"] = mode
+            try:
+                CFG_PATH.parent.mkdir(parents=True, exist_ok=True)
+                CFG_PATH.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+        return True
+
+    def get_font_css(self):
+        """فایل‌های فونت داخل %APPDATA%/Jozveyar/fonts را به @font-face تبدیل می‌کند."""
+        css = []
+        try:
+            for f in sorted(FONT_DIR.glob("*")):
+                spec = FONT_TYPES.get(f.suffix.lower())
+                if not spec or f.stat().st_size > 8_000_000:
+                    continue
+                b64 = base64.b64encode(f.read_bytes()).decode("ascii")
+                css.append("@font-face{font-family:'AppFont';src:url(data:%s;base64,%s) format('%s');"
+                           "font-weight:%d;font-style:normal;font-display:swap}"
+                           % (spec[0], b64, spec[1], _font_weight(f.stem)))
+        except Exception:
+            pass
+        return "".join(css)
+
+    def open_fonts_folder(self):
+        try:
+            FONT_DIR.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                os.startfile(str(FONT_DIR))  # noqa
+        except Exception:
+            pass
 
     def get_version(self):
         return updater.local_version()
