@@ -7,6 +7,7 @@
 """
 import html
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -38,11 +39,78 @@ EDIT_SYSTEM = """تو ویراستار حرفه‌ای زبان فارسی هس�
 - تکرارهای بی‌معنی، لکنت و صداهای مکث (مثل «اِ»، «آ»، «خب خب») را حذف کن.
 - معنا، محتوا و ترتیب مطالب را عیناً حفظ کن. خلاصه نکن، حذف مطلب درسی نکن و چیزی از خودت اضافه نکن.
 - لحن گفتاری استاد را نگه دار، فقط جمله‌ها را روان و خوانا کن.
-- اگر درباره‌ی یک کلمه یا جمله مطمئن نیستی، بهترین حدس را بنویس و بعد از آن (؟) بگذار.
+- فقط اگر درباره‌ی یک کلمه واقعاً مطمئن نیستی و حدس قابل‌اعتمادی نداری، بهترین حدس را بنویس و بلافاصله بعد از همان کلمه دقیقاً «(؟)» بگذار (بدون هیچ چیز دیگر داخل پرانتز). زیاد از آن استفاده نکن.
 - خروجی فقط خود متن ویرایش‌شده باشد: بدون مقدمه، بدون توضیح، بدون عنوان و بدون Markdown. پاراگراف‌ها را با یک خط خالی جدا کن."""
 
 
-def edit_text(text, cfg, progress, log, cancel, keywords=""):
+TAG_RE = re.compile(r"\[\[(\d+)\]\]")
+Q_RE = re.compile(r"\(\s*[؟?]\s*\)")
+TAG_INSTRUCTION = (
+    "\n\nمتن ورودی به قطعه‌هایی تقسیم شده که هر کدام با برچسب [[عدد]] شروع می‌شود (نشان‌دهنده‌ی زمان آن قطعه در فایل صوتی). "
+    "این برچسب‌ها را عیناً و دقیقاً در همان جایی که محتوای آن قطعه شروع می‌شود در خروجی نگه دار؛ "
+    "هیچ برچسبی را حذف، تغییر یا اضافه نکن. اگر دو قطعه را در یک جمله ادغام کردی، هر دو برچسب را به ترتیب نگه دار.")
+
+
+def _untag(s):
+    s = TAG_RE.sub("", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return re.sub(r"(^|\n)[ \t]+", r"\1", s).strip()
+
+
+def strip_times(text):
+    """علامت‌های «(؟ 00:12:34)» را به «(؟)» ساده برمی‌گرداند (برای ساخت جزوه)."""
+    return re.sub(r"\(\s*؟[^()]*\)", "(؟)", text)
+
+
+def _resolve(res, first_idx, last_idx, segs):
+    """برچسب‌های [[n]] را حذف و هر (؟) را به «(؟ زمان)» تبدیل می‌کند."""
+    import difflib
+    import engine
+    tags = [(m.start(), int(m.group(1))) for m in TAG_RE.finditer(res)
+            if first_idx <= int(m.group(1)) <= last_idx]
+    state = {"cur": None}
+
+    def seg_time(i):
+        return engine.hms(segs[i][0])
+
+    def repl(m):
+        if m.group(1) is not None:  # برچسب [[n]]
+            i = int(m.group(1))
+            if first_idx <= i <= last_idx:
+                state["cur"] = i
+            return ""
+        # علامت (؟)
+        p = m.start()
+        before = [t for t in tags if t[0] < p]
+        after = [t for t in tags if t[0] > p]
+        prefix = ""
+        if before:
+            t = before[-1][1]
+            hi = max(t, (after[0][1] - 1) if after else t)
+            cands = range(t, min(hi, t + 4) + 1)
+            words = TAG_RE.sub("", res[max(0, p - 60):p]).split()
+            if len(cands) > 1 and words:
+                w = words[-1].strip("«»\"'.,،؛:!؟?()")
+                best, best_r = t, -1.0
+                for i in cands:
+                    for sw in segs[i][2].split():
+                        r = difflib.SequenceMatcher(None, w, sw.strip("«»\"'.,،؛:!؟?()")).ratio()
+                        if r > best_r:
+                            best, best_r = i, r
+                t = best
+        else:  # برچسبی در دسترس نیست: تخمین از روی موقعیت نسبی در متن
+            frac = p / max(len(res), 1)
+            t = first_idx + int(frac * (last_idx - first_idx))
+            prefix = "≈"
+        return f"(؟ {prefix}{seg_time(t)})"
+
+    out = re.sub(TAG_RE.pattern + "|" + Q_RE.pattern, repl, res)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\n[ \t]+", "\n", out)
+    return out.strip()
+
+
+def edit_text(text, cfg, progress, log, cancel, keywords="", segs=None, para_idx=None):
     """ویراستاری هوشمند؛ خروجی: متن اصلاح‌شده (پاراگراف‌ها با خط خالی) یا None در صورت لغو."""
     if cfg.get("provider") == "anthropic" and not (cfg.get("api_key") or "").strip():
         raise RuntimeError("کلید API وارد نشده است.")
@@ -53,6 +121,10 @@ def edit_text(text, cfg, progress, log, cancel, keywords=""):
     if (keywords or "").strip():
         sys_prompt += f"\nاصطلاحات و اسامی مهم این درس (املای درست): {keywords.strip()}"
 
+    tagged = bool(segs and para_idx)
+    if tagged:
+        sys_prompt += TAG_INSTRUCTION
+        text = "\n\n".join(" ".join(f"[[{k}]] {segs[k][2]}" for k in idxs) for idxs in para_idx)
     parts = _chunks(text, 800)
     out = []
     for i, part in enumerate(parts, 1):
@@ -67,14 +139,20 @@ def edit_text(text, cfg, progress, log, cancel, keywords=""):
             res = _ask(cfg, sys_prompt, f"{ctx}متن بخش {i} از {len(parts)}:\n\n{part}", log).strip()
         except TransientError as e:
             log(f"⚠ بخش {i} به‌دلیل مشکل سرویس ویرایش نشد و متن اصلی آن نگه داشته شد ({e}).")
-            out.append(part)
+            out.append(_untag(part))
             progress(i / len(parts))
             continue
         res = res.replace("```", "").strip()
+        plain_part = TAG_RE.sub("", part)
         # محافظ: اگر مدل به جای ویرایش، متن را خلاصه کرد، همان بخش اصلی را نگه دار
-        if len(res.split()) < 0.6 * len(part.split()):
+        if len(TAG_RE.sub("", res).split()) < 0.6 * len(plain_part.split()):
             log(f"⚠ بخش {i} بیش از حد کوتاه شد؛ متن اصلی همین بخش نگه داشته شد.")
-            res = part
+            out.append(_untag(plain_part))
+            progress(i / len(parts))
+            continue
+        if tagged:
+            ids = [int(x) for x in TAG_RE.findall(part)]
+            res = _resolve(res, ids[0], ids[-1], segs) if ids else _untag(res)
         out.append(res)
         progress(i / len(parts))
     return "\n\n".join(out)
